@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<!--
+  Yunwu Tea House — 3D background preview (preview-3d/)
+  ------------------------------------------------------------------
+  Experimental, standalone preview page. The live homepage is untouched.
+
+  Effects implemented here (code written from scratch for this repo, MIT):
+    1. 茶汤水波 Tea-soup ripples — a fullscreen GLSL shader plane.
+       Technique follows the structure of the official three.js example
+       "webgl_shader2" (animated ShaderMaterial on a plane).
+    2. 雾气 Mist particles — THREE.Points with a soft procedural sprite,
+       following the structure of the official three.js example
+       "webgl_points_billboards".
+
+  three.js r170 (MIT) is bundled at ./vendor/three.module.min.js,
+  license at ./vendor/three.LICENSE. Official examples referenced:
+  https://github.com/mrdoob/three.js/tree/dev/examples  (MIT)
+  No third-party artwork or code copied; no WebGPU required (WebGL only,
+  with a static-gradient fallback when WebGL is unavailable).
+-->
+<html lang="zh-Hans">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; img-src data:; font-src https://fonts.gstatic.com; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'">
+<title>云雾茶舍 · 3D 背景预览</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300&family=Arimo:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #efe9df;
+    --ink: #1a140d;
+    --accent: #b7785f;
+    --sage: #a6b4b0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Arimo', Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: linear-gradient(160deg, #6b5138 0%, #8a6a4a 45%, #a6b4b0 100%); /* fallback if WebGL missing */
+    overflow: hidden;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    display: block;
+  }
+  .hero {
+    position: relative; z-index: 2;
+    height: 100dvh;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center;
+    padding: 24px;
+  }
+  .hero .card {
+    background: rgba(239, 233, 223, 0.55);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    border-radius: 14px;
+    padding: 34px 30px 30px;
+    max-width: 560px;
+    box-shadow: 0 8px 40px rgba(26, 20, 13, 0.12);
+  }
+  .hero h1 {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    font-weight: 300;
+    font-size: clamp(40px, 9vw, 72px);
+    letter-spacing: 0.12em;
+    line-height: 1.1;
+  }
+  .hero p.sub {
+    margin-top: 12px;
+    font-size: 13px;
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: #3d3227;
+  }
+  .hero p.body {
+    margin-top: 18px;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #2c241b;
+  }
+  .toolbar {
+    position: fixed; z-index: 3;
+    left: 50%; transform: translateX(-50%);
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    padding: 0 12px;
+  }
+  .toolbar button {
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    padding: 9px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(239, 233, 223, 0.5);
+    background: rgba(26, 20, 13, 0.42);
+    color: #f6f3ed;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+  .toolbar button[aria-pressed="true"] {
+    background: var(--paper);
+    color: var(--ink);
+    border-color: var(--paper);
+  }
+  #hud {
+    position: fixed; z-index: 3;
+    top: calc(10px + env(safe-area-inset-top)); left: 12px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
+    color: rgba(246, 243, 237, 0.85);
+    background: rgba(26, 20, 13, 0.35);
+    padding: 5px 8px; border-radius: 6px;
+    pointer-events: none;
+    white-space: pre;
+  }
+  #note {
+    position: fixed; z-index: 3;
+    top: calc(10px + env(safe-area-inset-top)); right: 12px;
+    font-size: 10px;
+    color: rgba(246, 243, 237, 0.75);
+    background: rgba(26, 20, 13, 0.35);
+    padding: 5px 8px; border-radius: 6px;
+    max-width: 44vw;
+    line-height: 1.5;
+  }
+  #note a { color: #f6f3ed; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hero">
+  <div class="card">
+    <h1>云雾茶舍</h1>
+    <p class="sub">Yunwu Tea House</p>
+    <p class="body">山高雾浓，一叶知春。这里是 3D 背景效果的独立预览页，线上首页未做任何改动。下方可切换：茶汤水波 / 雾气粒子 / 叠加。</p>
+  </div>
+</div>
+
+<div id="hud">loading…</div>
+<div id="note">预览页 · three.js r170 (MIT, 已随仓库打包) · 技法参考 three.js 官方示例 webgl_shader2 / webgl_points_billboards，代码自写</div>
+
+<div class="toolbar" role="group" aria-label="effect switcher">
+  <button data-mode="tea"  aria-pressed="true">茶汤水波</button>
+  <button data-mode="mist" aria-pressed="false">雾气粒子</button>
+  <button data-mode="both" aria-pressed="false">叠加</button>
+  <button data-mode="off"  aria-pressed="false">关闭(静态)</button>
+</div>
+
+<script type="module">
+import * as THREE from './vendor/three.module.min.js';
+
+const hud = document.getElementById('hud');
+const canvas = document.getElementById('stage');
+
+function setHud(msg) { hud.textContent = msg; }
+
+// ---------- WebGL capability check + graceful fallback ----------
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,          // perf on iPhone: shader is smooth already
+    alpha: false,
+    powerPreference: 'low-power'
+  });
+} catch (e) {
+  setHud('WebGL unavailable\nstatic gradient fallback');
+  document.querySelector('.toolbar').style.display = 'none';
+  throw e;
+}
+
+const DPR = Math.min(window.devicePixelRatio || 1, 2); // cap for iPhone perf
+renderer.setPixelRatio(DPR);
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+// ---------- Effect 1: tea-soup ripples (fullscreen shader plane) ----------
+// Own GLSL; structure follows three.js official example webgl_shader2 (MIT).
+const teaUniforms = {
+  uTime:   { value: 0 },
+  uResolution: { value: new THREE.Vector2(window.innerWidth * DPR, window.innerHeight * DPR) },
+  uStrength: { value: 1.0 }
+};
+const teaMaterial = new THREE.ShaderMaterial({
+  uniforms: teaUniforms,
+  vertexShader: /* glsl */`
+    void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    precision highp float;
+    uniform float uTime;
+    uniform vec2 uResolution;
+    uniform float uStrength;
+
+    // hash / value noise / fbm (standard, self-written)
+    float hash(vec2 p) {
+      p = fract(p * vec2(234.34, 435.345));
+      p += dot(p, p + 34.23);
+      return fract(p.x * p.y);
+    }
+    float noise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
+                 mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+    }
+    float fbm(vec2 p) {
+      float v = 0.0, a = 0.5;
+      for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
+      return v;
+    }
+
+    void main() {
+      // pixel-independent coords, ~1.0 across the short edge
+      float mn = min(uResolution.x, uResolution.y);
+      vec2 uv = gl_FragCoord.xy / mn;
+      float aspect = uResolution.x / mn;
+      uv.x *= 1.0;
+
+      float t = uTime * 0.12;
+
+      // gentle ripple field: fbm domain-warped, like slow tea surface
+      vec2 p = uv * 2.2;
+      float w1 = fbm(p + vec2(t, -t * 0.7));
+      float w2 = fbm(p * 1.6 - vec2(t * 0.6, t));
+      float h = fbm(p + 1.8 * vec2(w1, w2));
+
+      // concentric soft ripples drifting from upper area (poured tea)
+      vec2 c = vec2(0.5 * aspect, 0.72);
+      float d = length(uv - c);
+      float ring = sin(d * 26.0 - uTime * 1.1) * exp(-d * 2.6) * 0.5 + 0.5;
+
+      float m = clamp(h * 0.75 + ring * 0.25, 0.0, 1.0) * uStrength;
+
+      // tea palette: deep brew -> amber -> pale steam
+      vec3 deep  = vec3(0.208, 0.141, 0.086);  // #352416
+      vec3 amber = vec3(0.718, 0.471, 0.373);  // #b7785f
+      vec3 pale  = vec3(0.918, 0.882, 0.831);  // #eae1d4
+      vec3 col = mix(deep, amber, smoothstep(0.15, 0.62, m));
+      col = mix(col, pale, smoothstep(0.66, 0.95, m) * 0.55);
+
+      // faint specular glint on ripple crests
+      float glint = smoothstep(0.48, 0.5, ring) * smoothstep(0.52, 0.5, ring);
+      col += glint * 0.06;
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `
+});
+const teaQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), teaMaterial);
+teaQuad.renderOrder = 0;
+scene.add(teaQuad);
+
+// ---------- Effect 2: mist particles (THREE.Points, procedural sprite) ----------
+// Own code; structure follows three.js official example webgl_points_billboards (MIT).
+function makeMistTexture() {
+  const s = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = s;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(s/2, s/2, 0, s/2, s/2, s/2);
+  g.addColorStop(0.0, 'rgba(246,243,237,0.55)');
+  g.addColorStop(0.4, 'rgba(230,226,216,0.22)');
+  g.addColorStop(1.0, 'rgba(230,226,216,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const isSmallScreen = Math.min(window.innerWidth, window.innerHeight) < 500;
+const MIST_COUNT = isSmallScreen ? 90 : 180;   // keep iPhone GPUs cool
+const mistGeo = new THREE.BufferGeometry();
+{
+  const pos = new Float32Array(MIST_COUNT * 3);
+  const seed = new Float32Array(MIST_COUNT);
+  for (let i = 0; i < MIST_COUNT; i++) {
+    pos[i*3+0] = (Math.random() * 2 - 1);        // x in [-1,1] (ortho space)
+    pos[i*3+1] = (Math.random() * 2 - 1);        // y
+    pos[i*3+2] = 0;
+    seed[i] = Math.random();
+  }
+  mistGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  mistGeo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+}
+const mistUniforms = {
+  uTime: { value: 0 },
+  uAspect: { value: window.innerWidth / window.innerHeight },
+  uMap: { value: makeMistTexture() },
+  uDpr: { value: DPR }
+};
+const mistMaterial = new THREE.ShaderMaterial({
+  uniforms: mistUniforms,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.NormalBlending,
+  vertexShader: /* glsl */`
+    attribute float aSeed;
+    uniform float uTime;
+    uniform float uAspect;
+    uniform float uDpr;
+    varying float vSeed;
+    void main() {
+      vSeed = aSeed;
+      vec3 p = position;
+      // slow upward drift + sideways sway, wrapping in [-1,1]
+      float speed = 0.018 + aSeed * 0.028;
+      p.y = mod(p.y + uTime * speed + 1.0, 2.0) - 1.0;
+      p.x = p.x + sin(uTime * (0.05 + aSeed * 0.1) + aSeed * 6.2831) * 0.08;
+      p.x = mod(p.x + 1.0, 2.0) - 1.0;
+      gl_Position = vec4(p.x, p.y, 0.0, 1.0);
+      float size = (28.0 + aSeed * 90.0);          // px at dpr 1
+      gl_PointSize = size * uDpr;
+    }
+  `,
+  fragmentShader: /* glsl */`
+    precision mediump float;
+    uniform sampler2D uMap;
+    varying float vSeed;
+    void main() {
+      vec4 tex = texture2D(uMap, gl_PointCoord);
+      float fade = 0.35 + vSeed * 0.4;
+      gl_FragColor = vec4(tex.rgb, tex.a * fade);
+    }
+  `
+});
+const mist = new THREE.Points(mistGeo, mistMaterial);
+mist.renderOrder = 1;
+scene.add(mist);
+
+// ---------- mode switching ----------
+let mode = 'tea';
+function applyMode(m) {
+  mode = m;
+  teaQuad.visible = (m === 'tea' || m === 'both');
+  mist.visible    = (m === 'mist' || m === 'both');
+  if (m === 'off') {
+    // render one static frame of tea at low strength so the page never goes blank
+    teaQuad.visible = true;
+    teaUniforms.uStrength.value = 0.35;
+    teaUniforms.uTime.value = 12.0;
+    renderer.render(scene, camera);
+    teaQuad.visible = false;
+    teaUniforms.uStrength.value = 1.0;
+  }
+  document.querySelectorAll('.toolbar button').forEach(b => {
+    b.setAttribute('aria-pressed', b.dataset.mode === m ? 'true' : 'false');
+  });
+}
+document.querySelectorAll('.toolbar button').forEach(b => {
+  b.addEventListener('click', () => applyMode(b.dataset.mode));
+});
+applyMode('tea');
+
+// ---------- resize ----------
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  teaUniforms.uResolution.value.set(w * DPR, h * DPR);
+  mistUniforms.uAspect.value = w / h;
+});
+
+// ---------- render loop (pauses when tab hidden; honors reduced motion) ----------
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let frames = 0, fpsT0 = performance.now(), fps = 0;
+let running = true;
+document.addEventListener('visibilitychange', () => {
+  running = !document.hidden;
+  if (running) requestAnimationFrame(tick);
+});
+
+const t0 = performance.now();
+function tick() {
+  if (!running) return;
+  const t = (performance.now() - t0) / 1000;
+  if (!reducedMotion && mode !== 'off') {
+    teaUniforms.uTime.value = t;
+    mistUniforms.uTime.value = t;
+    renderer.render(scene, camera);
+  }
+  frames++;
+  const now = performance.now();
+  if (now - fpsT0 >= 1000) {
+    fps = Math.round(frames * 1000 / (now - fpsT0));
+    frames = 0; fpsT0 = now;
+    const info = renderer.info.render;
+    setHud(`${fps} fps · dpr ${DPR} · ${info.calls} draw call(s)\nmode: ${mode} · webgl${renderer.capabilities.isWebGL2 ? '2' : '1'}`);
+  }
+  requestAnimationFrame(tick);
+}
+// first paint + start
+renderer.render(scene, camera);
+requestAnimationFrame(tick);
+
+// expose for automated checks
+window.__preview = { renderer, applyMode, get fps() { return fps; } };
+</script>
+</body>
+</html>
