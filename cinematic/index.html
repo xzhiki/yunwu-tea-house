@@ -385,7 +385,7 @@ addEventListener('scroll', () => {
 const vid = $('#sv-video'), shotVideo = $('#shot-video');
 const caps = [$('#cap1'), $('#cap2'), $('#cap3')];
 let vDur = 0;
-vid.addEventListener('loadedmetadata', () => { vDur = vid.duration; });
+vid.addEventListener('loadedmetadata', () => { vDur = vid.duration; onScroll(); });
 let ticking = false;
 function onScroll() {
   if (ticking) return; ticking = true;
