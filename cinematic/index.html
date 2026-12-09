@@ -77,6 +77,20 @@
   }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  #next-shot {
+    position: fixed; right: 14px; bottom: 20px; z-index: 55;
+    display: flex; align-items: center; gap: 7px;
+    font-family: inherit; font-size: 11px; letter-spacing: .18em;
+    color: var(--ink); background: rgba(20,18,14,.55);
+    border: 1px solid rgba(246,243,237,.45); border-radius: 999px;
+    padding: 10px 14px 10px 16px; cursor: pointer;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    animation: bob2 2.2s infinite ease-in-out;
+  }
+  #next-shot b { font-weight: 400; }
+  #next-shot.hide { display: none; }
+  @keyframes bob2 { 50% { transform: translateY(4px); } }
+
   /* ---------- shot scaffolding ---------- */
   .shot { position: relative; }
   .sticky { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: hidden; }
@@ -140,7 +154,7 @@
 
   /* ---------- 3D stage (shot 02 + modal) ---------- */
   #shot-3d { height: 130vh; background: radial-gradient(120% 90% at 50% 30%, #3a3126 0%, #191510 70%); transition: background 1s; }
-  #stage-wrap { position: absolute; inset: 0; touch-action: none; }
+  #stage-wrap { position: absolute; inset: 0; touch-action: pan-y; }
   #stage-wrap canvas { width: 100%; height: 100%; display: block; }
   #stage-ui {
     position: absolute; bottom: 26px; left: 0; right: 0; z-index: 6;
@@ -243,6 +257,7 @@
   <button id="cart" aria-label="购物袋">购物袋<span class="n" id="cart-n">0</span></button>
 </div>
 <div id="toast">已加入购物袋（演示）</div>
+<button id="next-shot" aria-label="下一镜头">下一镜头 <b>↓</b></button>
 
 <!-- SHOT 01 · 滚动驱动视频 -->
 <section class="shot" id="shot-video">
@@ -457,7 +472,8 @@ if (renderer) {
   addEventListener('resize', sizeRenderer);
 
   const el = renderer.domElement;
-  el.style.touchAction = 'none';
+  el.style.touchAction = 'pan-y'; // 纵向滑动让位给页面滚动，横向拖动旋转
+  el.addEventListener('gesturestart', e => e.preventDefault()); // iOS 双指缩放手势交给我们自己算
   el.addEventListener('pointerdown', e => { dragging = true; interacting = true; lastX = e.clientX; lastY = e.clientY; velY = 0; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', e => {
     if (!dragging) return;
@@ -524,12 +540,31 @@ document.querySelectorAll('.tea-card').forEach(c => c.addEventListener('click', 
 /* ================= 3D 弹窗（视频热点） ================= */
 $('#hotspot').addEventListener('click', () => {
   modalOpen = true; modal.classList.add('open');
-  if (renderer) { modalBox.appendChild(renderer.domElement); const ev = new Event('resize'); dispatchEvent(ev); }
+  document.body.style.overflow = 'hidden'; // 弹窗打开时锁住页面滚动
+  if (renderer) { renderer.domElement.style.touchAction = 'none'; modalBox.appendChild(renderer.domElement); const ev = new Event('resize'); dispatchEvent(ev); }
 });
 $('#modal-close').addEventListener('click', () => {
   modalOpen = false; modal.classList.remove('open');
-  if (renderer) { stageWrap.appendChild(renderer.domElement); dispatchEvent(new Event('resize')); }
+  document.body.style.overflow = '';
+  if (renderer) { renderer.domElement.style.touchAction = 'pan-y'; stageWrap.appendChild(renderer.domElement); dispatchEvent(new Event('resize')); }
 });
+
+/* ================= 下一镜头 · 保险按钮 ================= */
+const SHOT_IDS = ['shot-video', 'shot-3d', 'shot-tea', 'shot-brew', 'shot-out'];
+const nextBtn = $('#next-shot');
+function updateNextBtn() {
+  const last = document.getElementById(SHOT_IDS[SHOT_IDS.length - 1]);
+  nextBtn.classList.toggle('hide', scrollY + innerHeight * 0.5 >= last.offsetTop + 10);
+}
+nextBtn.addEventListener('click', () => {
+  const y = scrollY + 8;
+  for (const id of SHOT_IDS) {
+    const t = document.getElementById(id).offsetTop;
+    if (t > y) { scrollTo({ top: t, behavior: 'smooth' }); return; }
+  }
+});
+addEventListener('scroll', updateNextBtn, { passive: true });
+updateNextBtn();
 
 /* ================= SHOT 04 · 泡茶步骤 ================= */
 const STEPS = [
