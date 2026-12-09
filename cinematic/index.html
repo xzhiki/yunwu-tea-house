@@ -401,17 +401,19 @@ const vid = $('#sv-video'), shotVideo = $('#shot-video');
 const caps = [$('#cap1'), $('#cap2'), $('#cap3')];
 let vDur = 0;
 vid.addEventListener('loadedmetadata', () => { vDur = vid.duration; onScroll(); });
+if (vid.readyState >= 1) vDur = vid.duration; // 元数据可能先于监听就绪（缓存命中时）
 let ticking = false;
 function onScroll() {
   if (ticking) return; ticking = true;
   requestAnimationFrame(() => {
     ticking = false;
-    if (!vDur) return;
     const r = shotVideo.getBoundingClientRect();
     const total = r.height - innerHeight;
     const p = Math.min(1, Math.max(0, -r.top / total));
-    const t = p * (vDur - 0.08);
-    if (Math.abs(vid.currentTime - t) > 0.04) vid.currentTime = t;
+    if (vDur) {
+      const t = p * (vDur - 0.08);
+      if (Math.abs(vid.currentTime - t) > 0.04) vid.currentTime = t;
+    }
     caps[0].classList.toggle('on', p < 0.62);
     caps[1].classList.toggle('on', p > 0.10 && p < 0.62);
     caps[2].classList.toggle('on', p > 0.66);
